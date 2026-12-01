@@ -166,8 +166,9 @@
 
 #define CONFIG_USBHOST_DEV_NAMELEN 16
 
+/* enum thread priority should be the lower than usb application priority */
 #ifndef CONFIG_USBHOST_PSC_PRIO
-#define CONFIG_USBHOST_PSC_PRIO 0
+#define CONFIG_USBHOST_PSC_PRIO 29
 #endif
 #ifndef CONFIG_USBHOST_PSC_STACKSIZE
 #define CONFIG_USBHOST_PSC_STACKSIZE 2048
@@ -195,6 +196,14 @@
 
 #ifndef CONFIG_USBHOST_MSC_TIMEOUT
 #define CONFIG_USBHOST_MSC_TIMEOUT 5000
+#endif
+
+/* Host net thread configuration */
+#ifndef CONFIG_USBHOST_NET_THREAD_PRIO
+#define CONFIG_USBHOST_NET_THREAD_PRIO 20
+#endif
+#ifndef CONFIG_USBHOST_NET_THREAD_STACKSIZE
+#define CONFIG_USBHOST_NET_THREAD_STACKSIZE 2048
 #endif
 
 /* This parameter affects usb performance, and depends on (TCP_WND)tcp eceive windows size,
@@ -269,6 +278,10 @@
 */
 // #define CONFIG_USB_DWC2_DMA_ENABLE
 
+/* enable dwc2 device descriptor dma mode */
+// #define CONFIG_USB_DWC2_DEV_DESC_DMA_ENABLE
+#define CONFIG_USB_DWC2_DEV_DMA_DESC_NUM 4
+
 /* ---------------- MUSB Configuration ---------------- */
 #define CONFIG_USB_MUSB_EP_NUM 8
 // #define CONFIG_USB_MUSB_SUNXI
@@ -306,6 +319,7 @@
 /* ---------------- MUSB Configuration ---------------- */
 #define CONFIG_USB_MUSB_PIPE_NUM 8
 // #define CONFIG_USB_MUSB_SUNXI
+// #define CONFIG_USB_MUSB_SIFLI
 // #define CONFIG_USB_MUSB_WITHOUT_MULTIPOINT
 
 /* When your chip hardware supports high-speed and wants to initialize it in high-speed mode,
@@ -325,5 +339,11 @@
 
 /* Enable OTG support, only support hpmicro now */
 // #define CONFIG_USB_OTG_ENABLE
+
+/* Support multiple device controller with different IP */
+// #define CONFIG_USBDEV_MULT_DC
+
+/* Support multiple host controller with different IP */
+// #define CONFIG_USBHOST_MULT_HC
 
 #endif

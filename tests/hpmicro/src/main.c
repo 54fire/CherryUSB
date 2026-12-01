@@ -38,7 +38,7 @@ SDK_DECLARE_EXT_ISR_M(BOARD_CONSOLE_UART_IRQ, shell_uart_isr)
 static void task_start(void *param);
 
 #ifdef CONFIG_USB_EHCI_ISO
-#define AUDIP_MIC_POOL_SIZE (10)
+#define AUDIP_MIC_POOL_SIZE (16)
 static USB_MEM_ALIGNX uint8_t frame_mic_buffer[AUDIO_MIC_EP_MAX_MPS * AUDIO_MIC_ISO_PACKETS * AUDIP_MIC_POOL_SIZE];
 static struct usbh_audioframe frame_mic_pool[AUDIP_MIC_POOL_SIZE];
 
@@ -286,3 +286,39 @@ int usbh_uac_volume(int argc, char **argv)
 
 CSH_CMD_EXPORT(usbh_uac_volume, usbh_uac_volume);
 #endif
+
+int stack(int argc, const char **argv)
+{
+    (void)argv;
+    if (argc != 1) {
+        printf("Usage: stack\n");
+        return -1;
+    }
+
+    UBaseType_t capacity = uxTaskGetNumberOfTasks() + 4U;
+    TaskStatus_t *tasks = pvPortMalloc(capacity * sizeof(*tasks));
+    if (!tasks) {
+        printf("Failed to allocate task snapshot\n");
+        return -1;
+    }
+
+    UBaseType_t count = uxTaskGetSystemState(tasks, capacity, NULL);
+    if (!count) {
+        vPortFree(tasks);
+        printf("Task list changed; run stack again\n");
+        return -1;
+    }
+
+    printf("%-16s %5s %14s\n", "Task", "Prio", "Min free bytes");
+    for (UBaseType_t i = 0; i < count; i++) {
+        if (tasks[i].eCurrentState == eDeleted || !tasks[i].pcTaskName) {
+            continue;
+        }
+        size_t free_bytes = (size_t)tasks[i].usStackHighWaterMark * sizeof(StackType_t);
+        printf("%-16.16s %5lu %14lu\n", tasks[i].pcTaskName,
+               (unsigned long)tasks[i].uxCurrentPriority, (unsigned long)free_bytes);
+    }
+    vPortFree(tasks);
+    return 0;
+}
+CSH_CMD_EXPORT(stack, show minimum free stack bytes for each task);

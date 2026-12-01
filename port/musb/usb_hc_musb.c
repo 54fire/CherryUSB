@@ -16,6 +16,15 @@
 
 #define USB_BASE (bus->hcd.reg_base)
 
+#if defined(CONFIG_USB_MUSB_SIFLI) && (defined(SF32LB52X) || defined(SF32LB56X))
+#define MUSB_SIFLI_EP_MAP
+/* Host channel/slot layout: IN pool = ch1..ch4, OUT pool = ch5..ch7
+ * (ch0 is reserved for EP0). */
+#define MUSB_IN_SLOT_NUM  (4)
+#define MUSB_OUT_SLOT_NUM (3)
+#define MUSB_EP_SLOT_NUM  (MUSB_IN_SLOT_NUM + MUSB_OUT_SLOT_NUM)
+#endif
+
 #if defined(CONFIG_USB_MUSB_SUNXI)
 #define MUSB_FADDR_OFFSET 0x98
 #define MUSB_POWER_OFFSET 0x40
@@ -158,6 +167,7 @@ typedef enum {
 struct musb_pipe {
     uint8_t chidx;
     bool inuse;
+    bool is_timeout;
     uint32_t xfrd;
     volatile uint8_t ep0_state;
     usb_osal_sem_t waitsem;
@@ -169,13 +179,10 @@ struct musb_hcd {
     volatile bool port_pec;
     volatile bool port_pe;
     struct musb_pipe pipe_pool[CONFIG_USB_MUSB_PIPE_NUM];
+#ifdef MUSB_SIFLI_EP_MAP
+    uint8_t sifli_ep_map[MUSB_EP_SLOT_NUM]; /* slot layout: 0-3 = IN (ch1..ch4), 4-6 = OUT (ch5..ch7) */
+#endif
 } g_musb_hcd[CONFIG_USBHOST_MAX_BUS];
-
-/* get current active ep */
-static uint8_t musb_get_active_ep(struct usbh_bus *bus)
-{
-    return HWREGB(USB_BASE + MUSB_EPIDX_OFFSET);
-}
 
 /* set the active ep */
 static void musb_set_active_ep(struct usbh_bus *bus, uint8_t ep_index)
@@ -188,14 +195,14 @@ static void musb_fifo_flush(struct usbh_bus *bus, uint8_t ep)
     uint8_t ep_idx = ep & 0x7f;
     if (ep_idx == 0) {
         if ((HWREGB(USB_TXCSRL_BASE(ep_idx)) & (USB_CSRL0_RXRDY | USB_CSRL0_TXRDY)) != 0)
-            HWREGB(USB_RXCSRL_BASE(ep_idx)) |= USB_CSRH0_FLUSH;
+            HWREGB(USB_TXCSRH_BASE(ep_idx)) |= USB_CSRH0_FLUSH;
     } else {
         if (ep & 0x80) {
-            if (HWREGB(USB_TXCSRL_BASE(ep_idx)) & USB_TXCSRL1_TXRDY)
-                HWREGB(USB_TXCSRL_BASE(ep_idx)) |= USB_TXCSRL1_FLUSH;
-        } else {
             if (HWREGB(USB_RXCSRL_BASE(ep_idx)) & USB_RXCSRL1_RXRDY)
                 HWREGB(USB_RXCSRL_BASE(ep_idx)) |= USB_RXCSRL1_FLUSH;
+        } else {
+            if (HWREGB(USB_TXCSRL_BASE(ep_idx)) & USB_TXCSRL1_TXRDY)
+                HWREGB(USB_TXCSRL_BASE(ep_idx)) |= USB_TXCSRL1_FLUSH;
         }
     }
 }
@@ -312,12 +319,10 @@ static uint32_t usbh_musb_fifo_config(struct usbh_bus *bus, struct musb_fifo_cfg
     return (offset + fifo_used);
 }
 
-void musb_control_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb, struct usb_setup_packet *setup, uint8_t *buffer, uint32_t buflen)
+static void musb_control_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb, struct usb_setup_packet *setup, uint8_t *buffer, uint32_t buflen)
 {
-    uint8_t old_ep_index;
     uint8_t speed = USB_TXTYPE1_SPEED_FULL;
 
-    old_ep_index = musb_get_active_ep(bus);
     musb_set_active_ep(bus, chidx);
 
     if (urb->hport->speed == USB_SPEED_HIGH) {
@@ -339,17 +344,16 @@ void musb_control_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb 
     HWREGB(USB_TXHUBPORT_BASE(chidx)) = 0;
 #endif
 
+    HWREGH(USB_BASE + MUSB_TXIE_OFFSET) |= USB_TXIE_EP0;
+
     musb_write_packet(bus, chidx, (uint8_t *)setup, 8);
     HWREGB(USB_TXCSRL_BASE(chidx)) = USB_CSRL0_TXRDY | USB_CSRL0_SETUP;
-    musb_set_active_ep(bus, old_ep_index);
 }
 
-int musb_bulk_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb, uint8_t *buffer, uint32_t buflen)
+static void musb_bulk_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb, uint8_t *buffer, uint32_t buflen)
 {
-    uint8_t old_ep_index;
     uint8_t speed = USB_TXTYPE1_SPEED_FULL;
 
-    old_ep_index = musb_get_active_ep(bus);
     musb_set_active_ep(bus, chidx);
 
     if (urb->hport->speed == USB_SPEED_HIGH) {
@@ -361,11 +365,6 @@ int musb_bulk_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb
     }
 
     if (urb->ep->bEndpointAddress & 0x80) {
-        if ((8 << HWREGB(USB_BASE + MUSB_RXFIFOSZ_OFFSET)) < USB_GET_MAXPACKETSIZE(urb->ep->wMaxPacketSize)) {
-            USB_LOG_ERR("Ep %02x fifo is overflow\r\n", urb->ep->bEndpointAddress);
-            return -USB_ERR_RANGE;
-        }
-
 #ifdef CONFIG_USB_MUSB_WITHOUT_MULTIPOINT
         HWREGB(USB_BASE + MUSB_FADDR_OFFSET) = (urb->hport->dev_addr & 0x7F);
         HWREGB(USB_RXTYPE_BASE(chidx)) = (urb->ep->bEndpointAddress & 0x0f) | speed | USB_TXTYPE1_PROTO_BULK;
@@ -384,11 +383,6 @@ int musb_bulk_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb
 
         HWREGH(USB_BASE + MUSB_RXIE_OFFSET) |= (1 << chidx);
     } else {
-        if ((8 << HWREGB(USB_BASE + MUSB_TXFIFOSZ_OFFSET)) < USB_GET_MAXPACKETSIZE(urb->ep->wMaxPacketSize)) {
-            USB_LOG_ERR("Ep %02x fifo is overflow\r\n", urb->ep->bEndpointAddress);
-            return -USB_ERR_RANGE;
-        }
-
 #ifdef CONFIG_USB_MUSB_WITHOUT_MULTIPOINT
         HWREGB(USB_BASE + MUSB_FADDR_OFFSET) = (urb->hport->dev_addr & 0x7F);
         HWREGB(USB_TXTYPE_BASE(chidx)) = (urb->ep->bEndpointAddress & 0x0f) | speed | USB_TXTYPE1_PROTO_BULK;
@@ -413,16 +407,12 @@ int musb_bulk_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb
 
         HWREGH(USB_BASE + MUSB_TXIE_OFFSET) |= (1 << chidx);
     }
-    musb_set_active_ep(bus, old_ep_index);
-    return 0;
 }
 
-int musb_intr_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb, uint8_t *buffer, uint32_t buflen)
+static void musb_intr_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb, uint8_t *buffer, uint32_t buflen)
 {
-    uint8_t old_ep_index;
     uint8_t speed = USB_TXTYPE1_SPEED_FULL;
 
-    old_ep_index = musb_get_active_ep(bus);
     musb_set_active_ep(bus, chidx);
 
     if (urb->hport->speed == USB_SPEED_HIGH) {
@@ -434,11 +424,6 @@ int musb_intr_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb
     }
 
     if (urb->ep->bEndpointAddress & 0x80) {
-        if ((8 << HWREGB(USB_BASE + MUSB_RXFIFOSZ_OFFSET)) < USB_GET_MAXPACKETSIZE(urb->ep->wMaxPacketSize)) {
-            USB_LOG_ERR("Ep %02x fifo is overflow\r\n", urb->ep->bEndpointAddress);
-            return -USB_ERR_RANGE;
-        }
-
 #ifdef CONFIG_USB_MUSB_WITHOUT_MULTIPOINT
         HWREGB(USB_BASE + MUSB_FADDR_OFFSET) = (urb->hport->dev_addr & 0x7F);
         HWREGB(USB_RXTYPE_BASE(chidx)) = (urb->ep->bEndpointAddress & 0x0f) | speed | USB_TXTYPE1_PROTO_INT;
@@ -457,11 +442,6 @@ int musb_intr_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb
 
         HWREGH(USB_BASE + MUSB_RXIE_OFFSET) |= (1 << chidx);
     } else {
-        if ((8 << HWREGB(USB_BASE + MUSB_TXFIFOSZ_OFFSET)) < USB_GET_MAXPACKETSIZE(urb->ep->wMaxPacketSize)) {
-            USB_LOG_ERR("Ep %02x fifo is overflow\r\n", urb->ep->bEndpointAddress);
-            return -USB_ERR_RANGE;
-        }
-
 #ifdef CONFIG_USB_MUSB_WITHOUT_MULTIPOINT
         HWREGB(USB_BASE + MUSB_FADDR_OFFSET) = (urb->hport->dev_addr & 0x7F);
         HWREGB(USB_TXTYPE_BASE(chidx)) = (urb->ep->bEndpointAddress & 0x0f) | speed | USB_TXTYPE1_PROTO_INT;
@@ -486,8 +466,6 @@ int musb_intr_urb_init(struct usbh_bus *bus, uint8_t chidx, struct usbh_urb *urb
 
         HWREGH(USB_BASE + MUSB_TXIE_OFFSET) |= (1 << chidx);
     }
-    musb_set_active_ep(bus, old_ep_index);
-    return 0;
 }
 
 static int usbh_reset_port(struct usbh_bus *bus, const uint8_t port)
@@ -495,7 +473,7 @@ static int usbh_reset_port(struct usbh_bus *bus, const uint8_t port)
     g_musb_hcd[bus->hcd.hcd_id].port_pe = 0;
 
 #ifdef CONFIG_USB_MUSB_SIFLI
-    extern void musb_sifli_reset_port(struct usbh_bus *bus);
+    extern void musb_sifli_reset_port(struct usbh_bus * bus);
     musb_sifli_reset_port(bus);
 #else
     HWREGB(USB_BASE + MUSB_POWER_OFFSET) |= USB_POWER_RESET;
@@ -539,11 +517,67 @@ static int musb_pipe_alloc(struct usbh_bus *bus)
     return -1;
 }
 
+#ifdef MUSB_SIFLI_EP_MAP
+static int sifli_ep_map_take_slot(struct musb_hcd *hcd, uint8_t map_base, uint8_t ch_base, uint8_t ep_num)
+{
+    uint8_t slot_cnt = (map_base == 0U) ? MUSB_IN_SLOT_NUM : MUSB_OUT_SLOT_NUM;
+
+    for (uint8_t i = 0; i < slot_cnt; i++) {
+        uint8_t *slot = &hcd->sifli_ep_map[map_base + i];
+
+        if (*slot == 0xFF) {
+            *slot = ep_num;
+            return ch_base + i;
+        }
+    }
+
+    return -USB_ERR_RANGE;
+}
+
+static int sifli_ep_map_alloc(struct usbh_bus *bus, uint8_t ep_num, bool is_in)
+{
+    if (ep_num == 0U) {
+        return ep_num;
+    }
+
+    struct musb_hcd *hcd = &g_musb_hcd[bus->hcd.hcd_id];
+    uint8_t map_base = is_in ? 0 : MUSB_IN_SLOT_NUM;
+    uint8_t ch_base = is_in ? 1 : (1 + MUSB_IN_SLOT_NUM);
+    uint8_t slot_cnt = is_in ? MUSB_IN_SLOT_NUM : MUSB_OUT_SLOT_NUM;
+
+    for (uint8_t i = 0; i < slot_cnt; i++) {
+        if (hcd->sifli_ep_map[map_base + i] == ep_num) {
+            return ch_base + i;
+        }
+    }
+
+    return sifli_ep_map_take_slot(hcd, map_base, ch_base, ep_num);
+}
+
+static void sifli_ep_map_free(struct usbh_bus *bus, uint8_t chidx)
+{
+    if (chidx < 1 || chidx > MUSB_EP_SLOT_NUM) {
+        return;
+    }
+
+    struct musb_hcd *hcd = &g_musb_hcd[bus->hcd.hcd_id];
+    uint8_t idx = chidx - 1;
+
+    hcd->sifli_ep_map[idx] = 0xFF;
+}
+#endif
+
 static void musb_pipe_free(struct musb_pipe *pipe)
 {
     uintptr_t flags;
 
     flags = usb_osal_enter_critical_section();
+#ifdef MUSB_SIFLI_EP_MAP
+    if (pipe->urb && pipe->urb->ep && pipe->urb->hport && pipe->urb->hport->bus &&
+        (USB_GET_ENDPOINT_TYPE(pipe->urb->ep->bmAttributes) != USB_ENDPOINT_TYPE_CONTROL)) {
+        sifli_ep_map_free(pipe->urb->hport->bus, pipe->chidx);
+    }
+#endif
     if (pipe->urb) {
         pipe->urb->hcpriv = NULL;
         pipe->urb = NULL;
@@ -553,15 +587,34 @@ static void musb_pipe_free(struct musb_pipe *pipe)
     usb_osal_leave_critical_section(flags);
 }
 
-__WEAK void usb_hc_low_level_init(struct usbh_bus *bus)
+static void musb_urb_waitup(struct usbh_urb *urb)
 {
-    (void)bus;
+    struct musb_pipe *pipe;
+
+    pipe = (struct musb_pipe *)urb->hcpriv;
+    if (!pipe) {
+        return;
+    }
+
+    if (urb->timeout) {
+        urb->timeout = 0;
+        usb_osal_sem_give(pipe->waitsem);
+        return;
+    }
+
+    musb_pipe_free(pipe);
+
+    if (urb->complete) {
+        if (urb->errorcode < 0) {
+            urb->complete(urb->arg, urb->errorcode);
+        } else {
+            urb->complete(urb->arg, urb->actual_length);
+        }
+    }
 }
 
-__WEAK void usb_hc_low_level_deinit(struct usbh_bus *bus)
-{
-    (void)bus;
-}
+extern void usb_hc_low_level_init(struct usbh_bus *bus);
+extern void usb_hc_low_level_deinit(struct usbh_bus *bus);
 
 int usb_hc_init(struct usbh_bus *bus)
 {
@@ -573,6 +626,12 @@ int usb_hc_init(struct usbh_bus *bus)
     usb_hc_low_level_init(bus);
 
     memset(&g_musb_hcd[bus->hcd.hcd_id], 0, sizeof(struct musb_hcd));
+
+#ifdef MUSB_SIFLI_EP_MAP
+    for (uint8_t i = 0; i < MUSB_EP_SLOT_NUM; i++) {
+        g_musb_hcd[bus->hcd.hcd_id].sifli_ep_map[i] = 0xFF;
+    }
+#endif
 
     for (uint8_t i = 0; i < CONFIG_USB_MUSB_PIPE_NUM; i++) {
         g_musb_hcd[bus->hcd.hcd_id].pipe_pool[i].waitsem = usb_osal_sem_create(0);
@@ -632,7 +691,7 @@ int usbh_roothub_control(struct usbh_bus *bus, struct usb_setup_packet *setup, u
 
     nports = CONFIG_USBHOST_MAX_RHPORTS;
     port = setup->wIndex;
-    if (setup->bmRequestType & USB_REQUEST_RECIPIENT_DEVICE) {
+    if ((setup->bmRequestType & USB_REQUEST_RECIPIENT_MASK) == USB_REQUEST_RECIPIENT_DEVICE) {
         switch (setup->bRequest) {
             case HUB_REQUEST_CLEAR_FEATURE:
                 switch (setup->wValue) {
@@ -662,7 +721,7 @@ int usbh_roothub_control(struct usbh_bus *bus, struct usb_setup_packet *setup, u
             default:
                 break;
         }
-    } else if (setup->bmRequestType & USB_REQUEST_RECIPIENT_OTHER) {
+    } else if ((setup->bmRequestType & USB_REQUEST_RECIPIENT_MASK) == USB_REQUEST_RECIPIENT_OTHER) {
         switch (setup->bRequest) {
             case HUB_REQUEST_CLEAR_FEATURE:
                 if (!port || port > nports) {
@@ -749,39 +808,97 @@ int usbh_submit_urb(struct usbh_urb *urb)
     int chidx;
     size_t flags;
     int ret = 0;
+    uint32_t timeout;
 
     if (!urb || !urb->hport || !urb->ep || !urb->hport->bus) {
         return -USB_ERR_INVAL;
     }
 
+    bus = urb->hport->bus;
+
+    flags = usb_osal_enter_critical_section();
     if (!urb->hport->connected) {
+        usb_osal_leave_critical_section(flags);
         return -USB_ERR_NOTCONN;
     }
 
-    if (urb->errorcode == -USB_ERR_BUSY) {
+    if (urb->hcpriv || urb->errorcode == -USB_ERR_BUSY) {
+        usb_osal_leave_critical_section(flags);
         return -USB_ERR_BUSY;
     }
-
-    bus = urb->hport->bus;
 
     if (USB_GET_ENDPOINT_TYPE(urb->ep->bmAttributes) == USB_ENDPOINT_TYPE_CONTROL) {
         chidx = 0;
     } else {
+#ifdef MUSB_SIFLI_EP_MAP
+        bool in = (urb->ep->bEndpointAddress & 0x80) ? true : false;
+        uint8_t ep_num = (urb->ep->bEndpointAddress & 0x0f);
+
+        chidx = sifli_ep_map_alloc(bus, ep_num, in);
+        USB_LOG_DBG("sifli_ep_map_alloc: ep_num=%d, in=%d, chidx=%d\r\n", ep_num, in, chidx);
+        if (chidx >= 0) {
+            if (g_musb_hcd[bus->hcd.hcd_id].pipe_pool[chidx].inuse) {
+                struct usbh_urb *owner = g_musb_hcd[bus->hcd.hcd_id].pipe_pool[chidx].urb;
+
+                USB_LOG_ERR("MUSB busy req=0x%02x %s ch=%d owner=0x%02x %s\r\n",
+                            urb->ep->bEndpointAddress,
+                            in ? "IN" : "OUT",
+                            chidx,
+                            owner && owner->ep ? owner->ep->bEndpointAddress : 0,
+                            owner && owner->ep && (owner->ep->bEndpointAddress & 0x80) ? "IN" : "OUT");
+                chidx = -USB_ERR_BUSY;
+            } else {
+                g_musb_hcd[bus->hcd.hcd_id].pipe_pool[chidx].inuse = true;
+            }
+        } else {
+            USB_LOG_ERR("MUSB map fail ep=0x%02x %s ret=%d\r\n",
+                        urb->ep->bEndpointAddress,
+                        in ? "IN" : "OUT",
+                        chidx);
+        }
+        if (chidx < 0) {
+            usb_osal_leave_critical_section(flags);
+            return chidx;
+        }
+#else
         chidx = musb_pipe_alloc(bus);
         if (chidx == -1) {
+            usb_osal_leave_critical_section(flags);
             return -USB_ERR_NOMEM;
         }
-    }
 
-    flags = usb_osal_enter_critical_section();
+        musb_set_active_ep(bus, chidx);
+
+        if (urb->ep->bEndpointAddress & 0x80) {
+            if ((8 << HWREGB(USB_BASE + MUSB_RXFIFOSZ_OFFSET)) < USB_GET_MAXPACKETSIZE(urb->ep->wMaxPacketSize)) {
+                pipe = &g_musb_hcd[bus->hcd.hcd_id].pipe_pool[chidx];
+                musb_pipe_free(pipe);
+                usb_osal_leave_critical_section(flags);
+                USB_LOG_ERR("Ep %02x fifo is overflow\r\n", urb->ep->bEndpointAddress);
+                return -USB_ERR_RANGE;
+            }
+        } else {
+            if ((8 << HWREGB(USB_BASE + MUSB_TXFIFOSZ_OFFSET)) < USB_GET_MAXPACKETSIZE(urb->ep->wMaxPacketSize)) {
+                pipe = &g_musb_hcd[bus->hcd.hcd_id].pipe_pool[chidx];
+                musb_pipe_free(pipe);
+                usb_osal_leave_critical_section(flags);
+                USB_LOG_ERR("Ep %02x fifo is overflow\r\n", urb->ep->bEndpointAddress);
+                return -USB_ERR_RANGE;
+            }
+        }
+#endif
+    }
 
     pipe = &g_musb_hcd[bus->hcd.hcd_id].pipe_pool[chidx];
     pipe->chidx = chidx;
     pipe->urb = urb;
+    pipe->is_timeout = false;
 
     urb->hcpriv = pipe;
     urb->errorcode = -USB_ERR_BUSY;
     urb->actual_length = 0;
+
+    timeout = urb->timeout;
 
     switch (USB_GET_ENDPOINT_TYPE(urb->ep->bmAttributes)) {
         case USB_ENDPOINT_TYPE_CONTROL:
@@ -789,40 +906,31 @@ int usbh_submit_urb(struct usbh_urb *urb)
             musb_control_urb_init(bus, 0, urb, urb->setup, urb->transfer_buffer, urb->transfer_buffer_length);
             break;
         case USB_ENDPOINT_TYPE_BULK:
-            ret = musb_bulk_urb_init(bus, chidx, urb, urb->transfer_buffer, urb->transfer_buffer_length);
-            if (ret < 0) {
-                usb_osal_leave_critical_section(flags);
-                return ret;
-            }
+            musb_bulk_urb_init(bus, chidx, urb, urb->transfer_buffer, urb->transfer_buffer_length);
             break;
         case USB_ENDPOINT_TYPE_INTERRUPT:
-            ret = musb_intr_urb_init(bus, chidx, urb, urb->transfer_buffer, urb->transfer_buffer_length);
-            if (ret < 0) {
-                usb_osal_leave_critical_section(flags);
-                return ret;
-            }
+            musb_intr_urb_init(bus, chidx, urb, urb->transfer_buffer, urb->transfer_buffer_length);
             break;
         case USB_ENDPOINT_TYPE_ISOCHRONOUS:
-            return -USB_ERR_NOTSUPP;
+            USB_ASSERT_MSG(0, "Do not support iso transfer");
+            break;
         default:
             break;
     }
+
     usb_osal_leave_critical_section(flags);
 
-    if (urb->timeout > 0) {
-        /* wait until timeout or sem give */
-        ret = usb_osal_sem_take(pipe->waitsem, urb->timeout);
+    if (timeout > 0) {
+        ret = usb_osal_sem_take(pipe->waitsem, timeout);
         if (ret < 0) {
             goto errout_timeout;
         }
-        urb->timeout = 0;
         ret = urb->errorcode;
-        /* we can free pipe when waitsem is done */
         musb_pipe_free(pipe);
     }
     return ret;
 errout_timeout:
-    urb->timeout = 0;
+    pipe->is_timeout = true;
     usbh_kill_urb(urb);
     return ret;
 }
@@ -833,62 +941,50 @@ int usbh_kill_urb(struct usbh_urb *urb)
     struct usbh_bus *bus;
     size_t flags;
 
-    if (!urb || !urb->hcpriv || !urb->hport->bus) {
+    if (!urb || !urb->hport || !urb->ep || !urb->hport->bus) {
         return -USB_ERR_INVAL;
     }
 
     bus = urb->hport->bus;
 
-    ARG_UNUSED(bus);
-
     flags = usb_osal_enter_critical_section();
-
     pipe = (struct musb_pipe *)urb->hcpriv;
-    urb->errorcode = -USB_ERR_SHUTDOWN;
-
-    if (urb->ep->bEndpointAddress & 0x80) {
-        HWREGH(USB_BASE + MUSB_RXIE_OFFSET) &= ~(1 << (urb->ep->bEndpointAddress & 0x0f));
-        HWREGH(USB_BASE + MUSB_RXIS_OFFSET) = (1 << (urb->ep->bEndpointAddress & 0x0f));
-    } else {
-        HWREGH(USB_BASE + MUSB_TXIE_OFFSET) &= ~(1 << (urb->ep->bEndpointAddress & 0x0f));
-        HWREGH(USB_BASE + MUSB_TXIS_OFFSET) = (1 << (urb->ep->bEndpointAddress & 0x0f));
+    if (!pipe) {
+        usb_osal_leave_critical_section(flags);
+        return -USB_ERR_INVAL;
     }
 
-    musb_fifo_flush(bus, urb->ep->bEndpointAddress);
+    /* URB is not completed yet */
+    if (urb->errorcode == -USB_ERR_BUSY) {
+        musb_set_active_ep(bus, pipe->chidx);
 
-    if (urb->timeout) {
-        usb_osal_sem_give(pipe->waitsem);
-    } else {
-        musb_pipe_free(pipe);
-    }
+        if (urb->ep->bEndpointAddress & 0x80) {
+            HWREGH(USB_BASE + MUSB_RXIE_OFFSET) &= ~(1 << pipe->chidx);
+            HWREGH(USB_BASE + MUSB_RXIS_OFFSET) = (1 << pipe->chidx);
 
-    if (urb->complete) {
-        urb->complete(urb->arg, urb->errorcode);
-    }
-
-    usb_osal_leave_critical_section(flags);
-    return 0;
-}
-
-static void musb_urb_waitup(struct usbh_urb *urb)
-{
-    struct musb_pipe *pipe;
-
-    pipe = (struct musb_pipe *)urb->hcpriv;
-
-    if (urb->timeout) {
-        usb_osal_sem_give(pipe->waitsem);
-    } else {
-        musb_pipe_free(pipe);
-    }
-
-    if (urb->complete) {
-        if (urb->errorcode < 0) {
-            urb->complete(urb->arg, urb->errorcode);
+            musb_fifo_flush(bus, pipe->chidx | 0x80);
         } else {
-            urb->complete(urb->arg, urb->actual_length);
+            HWREGH(USB_BASE + MUSB_TXIE_OFFSET) &= ~(1 << pipe->chidx);
+            HWREGH(USB_BASE + MUSB_TXIS_OFFSET) = (1 << pipe->chidx);
+
+            musb_fifo_flush(bus, pipe->chidx);
+        }
+
+        urb->errorcode = -USB_ERR_SHUTDOWN;
+
+        if (!pipe->is_timeout) {
+            musb_urb_waitup(urb);
         }
     }
+
+    /* URB is timed out */
+    if (pipe->is_timeout) {
+        urb->timeout = 0;
+        usb_osal_sem_reset(pipe->waitsem);
+        musb_pipe_free(pipe);
+    }
+    usb_osal_leave_critical_section(flags);
+    return 0;
 }
 
 void handle_ep0(struct usbh_bus *bus)
@@ -901,7 +997,8 @@ void handle_ep0(struct usbh_bus *bus)
 
     pipe = (struct musb_pipe *)&g_musb_hcd[bus->hcd.hcd_id].pipe_pool[0];
     urb = pipe->urb;
-    if (urb == NULL) {
+    if (!urb || urb->errorcode != -USB_ERR_BUSY) {
+        HWREGH(USB_BASE + MUSB_TXIE_OFFSET) &= ~USB_TXIE_EP0;
         return;
     }
 
@@ -1008,7 +1105,6 @@ void USBH_IRQHandler(uint8_t busid)
     struct musb_pipe *pipe;
     struct usbh_urb *urb;
     uint8_t ep_idx;
-    uint8_t old_ep_idx;
     struct usbh_bus *bus;
     uint32_t size;
 
@@ -1025,8 +1121,6 @@ void USBH_IRQHandler(uint8_t busid)
     rxis = HWREGH(USB_BASE + MUSB_RXIS_OFFSET);
 
     HWREGB(USB_BASE + MUSB_IS_OFFSET) = is;
-
-    old_ep_idx = musb_get_active_ep(bus);
 
     if (is & USB_IS_CONN) {
         g_musb_hcd[bus->hcd.hcd_id].port_csc = 1;
@@ -1076,6 +1170,10 @@ void USBH_IRQHandler(uint8_t busid)
 
             pipe = &g_musb_hcd[bus->hcd.hcd_id].pipe_pool[ep_idx];
             urb = pipe->urb;
+            if (!urb || urb->errorcode != -USB_ERR_BUSY) {
+                HWREGH(USB_BASE + MUSB_TXIE_OFFSET) &= ~(1 << ep_idx);
+                continue;
+            }
             musb_set_active_ep(bus, ep_idx);
 
             ep_csrl_status = HWREGB(USB_TXCSRL_BASE(ep_idx));
@@ -1124,6 +1222,10 @@ void USBH_IRQHandler(uint8_t busid)
 
             pipe = &g_musb_hcd[bus->hcd.hcd_id].pipe_pool[ep_idx];
             urb = pipe->urb;
+            if (!urb || urb->errorcode != -USB_ERR_BUSY) {
+                HWREGH(USB_BASE + MUSB_RXIE_OFFSET) &= ~(1 << ep_idx);
+                continue;
+            }
             musb_set_active_ep(bus, ep_idx);
 
             ep_csrl_status = HWREGB(USB_RXCSRL_BASE(ep_idx));
@@ -1164,5 +1266,4 @@ void USBH_IRQHandler(uint8_t busid)
             }
         }
     }
-    musb_set_active_ep(bus, old_ep_idx);
 }

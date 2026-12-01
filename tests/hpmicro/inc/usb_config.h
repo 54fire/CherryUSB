@@ -171,7 +171,7 @@
 #define CONFIG_USBHOST_MAX_EXTHUBS          1
 #define CONFIG_USBHOST_MAX_EHPORTS          4
 #define CONFIG_USBHOST_MAX_INTERFACES       8
-#define CONFIG_USBHOST_MAX_INTF_ALTSETTINGS 2
+#define CONFIG_USBHOST_MAX_INTF_ALTSETTINGS 12
 #define CONFIG_USBHOST_MAX_ENDPOINTS        4
 
 #define CONFIG_USBHOST_MAX_SERIAL_CLASS  4
@@ -183,10 +183,18 @@
 #define CONFIG_USBHOST_DEV_NAMELEN 16
 
 #ifndef CONFIG_USBHOST_PSC_PRIO
-#define CONFIG_USBHOST_PSC_PRIO 0
+#define CONFIG_USBHOST_PSC_PRIO 29
 #endif
 #ifndef CONFIG_USBHOST_PSC_STACKSIZE
 #define CONFIG_USBHOST_PSC_STACKSIZE 2048
+#endif
+
+/* Host application thread configuration */
+#ifndef CONFIG_USBHOST_NET_THREAD_PRIO
+#define CONFIG_USBHOST_NET_THREAD_PRIO 20
+#endif
+#ifndef CONFIG_USBHOST_NET_THREAD_STACKSIZE
+#define CONFIG_USBHOST_NET_THREAD_STACKSIZE 2048
 #endif
 
 /* #define CONFIG_USBHOST_GET_STRING_DESC */
@@ -251,7 +259,7 @@
  * you can change to 2K ~ 16K and must be larger than TCP RX windows size in order to avoid being overflow.
  */
 #ifndef CONFIG_USBHOST_RTL8152_ETH_MAX_RX_SIZE
-#define CONFIG_USBHOST_RTL8152_ETH_MAX_RX_SIZE (2048)
+#define CONFIG_USBHOST_RTL8152_ETH_MAX_RX_SIZE (16384)
 #endif
 /* Because lwip do not support multi pbuf at a time, so increasing this variable has no performance improvement */
 #ifndef CONFIG_USBHOST_RTL8152_ETH_MAX_TX_SIZE

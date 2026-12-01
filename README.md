@@ -40,7 +40,7 @@ Considering USB performance requirements to reach theoretical USB hardware bandw
 - No length restrictions, facilitating hardware DMA interfacing and maximizing DMA advantages
 - Packetization handled in interrupt context
 
-Performance show：https://cherryusb.cherry-embedded.org/show/
+Performance show：https://cherryusb.readthedocs.io/en/latest/show/index.html
 
 ## Directory Structure
 
@@ -62,10 +62,10 @@ CherryUSB Device Stack provides a unified framework of functions for standard de
 
 CherryUSB Device Stack has the following functions:
 
-- Support USB2.0 full and high speed(USB3.0 super speed TODO)
+- Support full speed, high speed and super speed device
 - Support endpoint irq callback register by users, let users do whatever they wants in endpoint irq callback.
 - Support Composite Device
-- Support Communication Device Class (CDC_ACM, CDC_ECM)
+- Support Communication Device Class (CDC_ACM, CDC_ECM, CDC_NCM)
 - Support Human Interface Device (HID)
 - Support Mass Storage Class (MSC)
 - Support USB VIDEO CLASS (UVC1.0, UVC1.5)
@@ -77,10 +77,11 @@ CherryUSB Device Stack has the following functions:
 - Support Test and Measurement Class (TMC)
 - Support WINUSB1.0, WINUSB2.0, WEBUSB, BOS
 - Support Vendor display ([xfz1986_usb_graphic_driver](https://github.com/chuanjinpang/win10_idd_xfz1986_usb_graphic_driver_display))
+- Support Linux GS USB class
 - Support Vendor class
 - Support UF2
-- Support Android Debug Bridge (Only support shell)
-- Support multi device with the same USB IP
+- Support Android Debug Bridge (support shell and sync)
+- Support multi device USB IP (IP can be different)
 
 CherryUSB Device Stack resource usage (GCC 10.2 with -O2, disable log):
 
@@ -122,7 +123,7 @@ CherryUSB Host Stack has the following functions:
 - Support Vendor network Class(RTL8152、AX88772)
 - Support USB modeswitch
 - Support Android Open Accessory
-- Support multi host with the same USB IP
+- Support multi host USB IP (IP can be different)
 
 The CherryUSB Host stack also provides the lsusb function, which allows you to view information about all mounted devices, including those on external hubs, with the help of a shell plugin.
 
@@ -222,6 +223,6 @@ Only standard and commercial USB IP are listed.
 
 ## Company Support
 
-Thanks to the following companies for their support (in no particular order):
+Thanks to the following companies for their support and use.
 
-<img src="docs/assets/bouffalolab.jpg"  width="100" height="80"/> <img src="docs/assets/hpmicro.jpg"  width="100" height="80" /> <img src="docs/assets/eastsoft.jpg"  width="100" height="80" /> <img src="docs/assets/rtthread.jpg"  width="100" height="80" /> <img src="docs/assets/sophgo.jpg"  width="100" height="80" /> <img src="docs/assets/phytium.jpg"  width="100" height="80" /> <img src="docs/assets/thead.jpg"  width="100" height="80" /> <img src="docs/assets/nuvoton.jpg"  width="100" height="80" /> <img src="docs/assets/artinchip.jpg"  width="100" height="80" /> <img src="docs/assets/bekencorp.jpg"  width="100" height="80" /> <img src="docs/assets/nxp.png"  width="100" height="80" /> <img src="docs/assets/espressif.png"  width="100" height="80" /> <img src="docs/assets/canaan.jpg"  width="100" height="80" /> <img src="docs/assets/actions.jpg"  width="100" height="80" /> <img src="docs/assets/sifli.jpg"  width="100" height="80" /> <img src="docs/assets/nationstech.jpg"  width="100" height="80" />
+<img src="docs/assets/bouffalolab.jpg"  width="100" height="80"/> <img src="docs/assets/hpmicro.jpg"  width="100" height="80" /> <img src="docs/assets/eastsoft.jpg"  width="100" height="80" /> <img src="docs/assets/rtthread.jpg"  width="100" height="80" /> <img src="docs/assets/sophgo.jpg"  width="100" height="80" /> <img src="docs/assets/phytium.jpg"  width="100" height="80" /> <img src="docs/assets/thead.jpg"  width="100" height="80" /> <img src="docs/assets/nuvoton.jpg"  width="100" height="80" /> <img src="docs/assets/artinchip.jpg"  width="100" height="80" /> <img src="docs/assets/bekencorp.jpg"  width="100" height="80" /> <img src="docs/assets/nxp.png"  width="100" height="80" /> <img src="docs/assets/espressif.png"  width="100" height="80" /> <img src="docs/assets/canaan.jpg"  width="100" height="80" /> <img src="docs/assets/actions.jpg"  width="100" height="80" /> <img src="docs/assets/sifli.jpg"  width="100" height="80" /> <img src="docs/assets/nationstech.jpg"  width="100" height="80" /> <img src="docs/assets/wch.jpg"  width="100" height="80" /> <img src="docs/assets/allwinnertech.jpg"  width="100" height="80" /> <img src="docs/assets/listenai.jpg"  width="100" height="80" />
